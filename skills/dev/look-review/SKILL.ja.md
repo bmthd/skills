@@ -26,8 +26,10 @@ argument-hint: "[PR 番号 / ブランチ / コミット範囲。省略時は現
 - 引数（PR 番号・ブランチ・コミット範囲。省略時は現在のブランチ）から、
   base（比較元。既定は `origin/<デフォルトブランチ>` との merge-base）と head を確定する。
   コミットされていない変更は対象外。対象に含めたいならコミットしてもらう
-- PR なら状態（オープン・マージ済み・クローズ）を確かめる。マージ済みなら head は PR の最後のコミット、
-  base はマージコミットの親にする
+- PR なら、`git fetch origin pull/<番号>/head` で head を取ってくる（fork からの PR は origin にブランチが無い）。あわせて状態（オープン・マージ済み・クローズ）を確かめる。
+  マージ済みなら head は PR の最後のコミット（`headRefOid`）、base は head と PR の `baseRefOid` の merge-base にする。
+  マージコミット・squash・rebase のどれでマージされていても、これで決まる
+- 利用者の作業ツリーの `git status --porcelain` を控える（片付けで使う）
 - head を開く先と base を開く先を決める。PR ごとのプレビュー環境が `.claude/review-env.md` に書かれていればそれを使い、
   無いとき・その版が載っていないときは、`git worktree add -b test/lrv-<slug>-<head か base> <利用者の作業ツリーの外の一時ディレクトリ> <版>` で
   使い捨ての作業ツリーを作ってローカルに起こす
@@ -122,6 +124,7 @@ PR への投稿を頼まれたときは、同じ構成で 1 PR に 1 コメン�
 - ローカルで画面を起こした場合は、`git worktree remove --force <パス>` と `git branch -D test/lrv-<slug>-<head か base>` で消す。対象のブランチは消さない
 - `playwright-cli` の `lrv-<slug>` セッションを閉じる
 - 共有アカウントにデータを作ってしまったら消す
+- 利用者の作業ツリーの `git status --porcelain` が、1 で控えた内容と同じであることを確かめる
 
 ## 迷ったときの判断
 

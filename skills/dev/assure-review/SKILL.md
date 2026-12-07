@@ -12,7 +12,7 @@ Confirm both by running them for each promise, and hand over what is missing as 
 ## Rules
 
 - Never write anything to the user's worktree. Do the checks in a disposable worktree
-- Do not fix product code, commit, push, or post to the PR
+- Do not fix product code, commit, or push. Post to the PR only when asked
 - Check local targets only. Never hit preview, production, or shared environments
 - Run browser checks one at a time, in order. Use `playwright-cli` if it is available;
   otherwise a script that uses Playwright directly. Keep the script outside the worktree
@@ -24,6 +24,9 @@ Confirm both by running them for each promise, and hand over what is missing as 
 - From the argument (PR number, branch, or commit range; the current branch if omitted),
   settle base (what to compare against; by default the merge-base with `origin/<default branch>`) and head.
   Uncommitted changes are out of scope. If they should be included, ask the user to commit them
+- For a PR, fetch its head with `git fetch origin pull/<number>/head` (a PR from a fork has no branch on origin) and check its state (open, merged, closed).
+  If merged, head is the PR's last commit (`headRefOid`) and base is the merge-base of head and the PR's `baseRefOid`.
+  This holds whether it was merged with a merge commit, a squash, or a rebase
 - Record the user's worktree `git status --porcelain` (used during cleanup)
 - Create a disposable worktree with `git worktree add -b test/arv-<slug> <temporary directory outside the user's worktree> <head>`.
   Do not check out the target branch itself: cleanup deletes the branch along with the worktree
@@ -85,6 +88,12 @@ cannot be guarded by a test. Judge it "not observable" and do not write a test.
 5. Questions to confirm: for each question listed in 2, how the current code behaves (state whether it was confirmed by running or only by reading the code)
 6. Unconfirmed: the item and the reason
 7. Time taken
+
+When asked to post to the PR, post only one comment per PR with the same structure:
+
+- Do not include local paths
+- Do not write `#number` or `@name` in the body (they become auto-links and notifications)
+- Add the URL of the posted comment to the report
 
 ### 7. Clean up
 

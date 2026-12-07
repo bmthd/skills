@@ -26,8 +26,10 @@ and report as findings only what was captured on screen. Do not raise design tas
 - From the argument (PR number, branch, or commit range; the current branch if omitted),
   settle base (what to compare against; by default the merge-base with `origin/<default branch>`) and head.
   Uncommitted changes are out of scope. If they should be included, ask the user to commit them
-- For a PR, check its state (open, merged, closed). If merged, head is the PR's last commit
-  and base is the parent of the merge commit
+- For a PR, fetch its head with `git fetch origin pull/<number>/head` (a PR from a fork has no branch on origin) and check its state (open, merged, closed).
+  If merged, head is the PR's last commit (`headRefOid`) and base is the merge-base of head and the PR's `baseRefOid`.
+  This holds whether it was merged with a merge commit, a squash, or a rebase
+- Record the user's worktree `git status --porcelain` (used during cleanup)
 - Decide where to open head and where to open base. If `.claude/review-env.md` describes per-PR preview environments, use them;
   when there are none, or the version is not deployed on one, create a disposable worktree with `git worktree add -b test/lrv-<slug>-<head or base> <temporary directory outside the user's worktree> <version>`
   and start it locally
@@ -122,6 +124,7 @@ When asked to post to the PR, post only one comment per PR with the same structu
 - If screens were started locally, remove them with `git worktree remove --force <path>` and `git branch -D test/lrv-<slug>-<head or base>`. Do not delete the target branch
 - Close the `playwright-cli` session `lrv-<slug>`
 - If you did create data in a shared account, delete it
+- Confirm the user's worktree `git status --porcelain` matches what was recorded in 1
 
 ## When in doubt
 

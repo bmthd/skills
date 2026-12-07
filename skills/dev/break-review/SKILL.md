@@ -12,9 +12,9 @@ and report as findings only what was confirmed by running it. Do not raise desig
 ## Rules
 
 - Never write anything to the user's worktree. Attack in a disposable worktree
-- Only review; do not fix. Do not edit product code, commit, push, or post to the PR
+- Only review; do not fix. Do not edit product code, commit, or push. Post to the PR only when asked
 - Attack local targets only. Never hit preview, production, or shared environments
-- Run browser attacks one at a time, in order (they share the real mouse and session).
+- Run browser attacks one at a time, in order (they share the browser session).
   Use `playwright-cli` if it is available; otherwise a script that uses Playwright directly. Keep the script outside the worktree
 - When you hand attacks that do not use the browser to subagents, give their file names and session names a unique prefix
 
@@ -24,7 +24,10 @@ and report as findings only what was confirmed by running it. Do not raise desig
 
 - From the argument (PR number, branch, or commit range; the current branch if omitted),
   settle base (what to compare against; by default the merge-base with `origin/<default branch>`) and head.
-  Uncommitted changes are out of scope for the review. If they should be included, ask the user to commit them
+  Uncommitted changes are out of scope. If they should be included, ask the user to commit them
+- For a PR, fetch its head with `git fetch origin pull/<number>/head` (a PR from a fork has no branch on origin) and check its state (open, merged, closed).
+  If merged, head is the PR's last commit (`headRefOid`) and base is the merge-base of head and the PR's `baseRefOid`.
+  This holds whether it was merged with a merge commit, a squash, or a rebase
 - Record the user's worktree `git status --porcelain` (used during cleanup)
 - Create a disposable worktree with `git worktree add -b test/brv-<slug> <temporary directory outside the user's worktree> <head>`.
   Do not check out the target branch itself: cleanup deletes the branch along with the worktree
@@ -71,7 +74,9 @@ The three conditions for "Reproduced":
    there is at least one source for the expected value (a promise from 2)
 3. Running the same reproduction steps twice gave the same result both times
 
-To run on base, revert only the changed files to their base versions in the disposable worktree.
+To run on base, create a second disposable worktree with `git worktree add -b test/brv-<slug>-base <temporary directory outside the user's worktree> <base>`,
+install dependencies and build there too, and run the same reproduction steps. Do not revert files in head's worktree instead:
+files added or renamed on head stay behind, and dependencies and build output stay those of head
 
 ### 6. Report
 
@@ -86,9 +91,15 @@ To run on base, revert only the changed files to their base versions in the disp
 5. Existing problems (if any)
 6. Time taken
 
+When asked to post to the PR, post only one comment per PR with the same structure:
+
+- Do not include local paths
+- Do not write `#number` or `@name` in the body (they become auto-links and notifications)
+- Add the URL of the posted comment to the report
+
 ### 7. Clean up
 
-- Remove the disposable worktree and branch with `git worktree remove --force <path>` and `git branch -D test/brv-<slug>`. Do not delete the target branch
+- Remove the disposable worktrees and branches with `git worktree remove --force <path>` and `git branch -D test/brv-<slug> test/brv-<slug>-base`. Do not delete the target branch
 - Confirm the user's worktree `git status --porcelain` matches what was recorded in 1
 
 ## When in doubt
