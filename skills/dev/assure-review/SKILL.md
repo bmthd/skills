@@ -9,28 +9,24 @@ argument-hint: "[PR number / branch / commit range; defaults to the current bran
 **A behavior is guaranteed only when both "it works now" and "breaking it makes a test fail" hold.**
 Confirm both by running them for each promise, and hand over what is missing as tests that can be pasted as is.
 
-## User input
-
-```text
-$ARGUMENTS
-```
-
 ## Rules
 
 - Never write anything to the user's worktree. Do the checks in a disposable worktree
 - Do not fix product code, commit, push, or post to the PR
 - Check local targets only. Never hit preview, production, or shared environments
-- Run browser checks one at a time, in order
+- Run browser checks one at a time, in order. Use `playwright-cli` if it is available;
+  otherwise a script that uses Playwright directly. Keep the script outside the worktree
 
 ## Steps
 
 ### 1. Fix the target and create a disposable worktree
 
-- Settle base (what to compare against; by default the merge-base with `origin/<default branch>`) and head.
+- From the argument (PR number, branch, or commit range; the current branch if omitted),
+  settle base (what to compare against; by default the merge-base with `origin/<default branch>`) and head.
   Uncommitted changes are out of scope. If they should be included, ask the user to commit them
-- Record the user's worktree `git status --porcelain`
-- Cut a disposable branch `test/arv-<slug>` from head and create a disposable worktree with it checked out
-  (see "Working environment" for how). Do not check out the target branch itself
+- Record the user's worktree `git status --porcelain` (used during cleanup)
+- Create a disposable worktree with `git worktree add -b test/arv-<slug> <temporary directory outside the user's worktree> <head>`.
+  Do not check out the target branch itself: cleanup deletes the branch along with the worktree
 
 ### 2. List the promises
 
@@ -59,7 +55,7 @@ A promise that cannot be found anywhere is "not implemented".
    make the smallest change that stops the promise from holding
 
 After breaking it, run the existing tests, then put it back. Start with the tests in the directory closest to what you broke,
-and widen to the whole suite only when nothing failed. Name disposable tests with `arv-probe` and keep them out of the existing test runs.
+and widen to the whole suite only when nothing failed.
 Record the names of the tests that failed.
 
 For a promise where no existing test failed, write a test that guards it. Put that test in the report only after confirming by running
@@ -92,13 +88,8 @@ cannot be guarded by a test. Judge it "not observable" and do not write a test.
 
 ### 7. Clean up
 
-- Remove the disposable worktree and the `test/arv-<slug>` branch cut in 1. Do not delete the target branch
+- Remove the disposable worktree and branch with `git worktree remove --force <path>` and `git branch -D test/arv-<slug>`. Do not delete the target branch
 - Confirm the user's worktree `git status --porcelain` matches what was recorded in 1
-
-## Done when
-
-- The report from 6 has been given
-- In 7, the user's worktree was confirmed to be in the same state as at the start
 
 ## When in doubt
 
@@ -111,50 +102,20 @@ cannot be guarded by a test. Judge it "not observable" and do not write a test.
 
 ## Working environment
 
-Follow [`Working environment for reviews that verify by running`](#working-environment-for-reviews-that-verify-by-running) for how to create and remove the worktree and how to run tests.
+### Facts about each repository
 
-### Working environment for reviews that verify by running
-
-The rules break-review, assure-review, and look-review share when they run things in a disposable worktree.
-`<prefix>` is each skill's prefix (`brv` / `arv` / `lrv`).
-
-#### Which review to use
-
-| Diff                                                                                      | Method                     |
-| ----------------------------------------------------------------------------------------- | -------------------------- |
-| The code that runs does not change (only comments, wording, config values, dependency versions, etc.) | Read only                  |
-| Changes logic, data transformation, order of processing, caching, or state                | Read only + break-review   |
-| The PR description, spec, or ticket states what should hold after the change              | Read only + assure-review  |
-| Changes how a screen looks, its layout, or what shows while loading                       | Read only + look-review    |
-
-- If the first row applies, do not use the three rows below it. But a diff that changes how things look (CSS only, wording only, etc.) still gets look-review
-- Use every one of the three lower rows that applies. Each takes 10–30 minutes
-
-#### Getting the facts about each repository
-
-- If the repository under review has `.claude/review-env.md`, read it first; it overrides the defaults in this section
+- If the repository under review has `.claude/review-env.md`, read it first; it overrides this skill's defaults
 - If it does not, work out from the README, CLAUDE.md, AGENTS.md, Makefile, scripts in package.json and the like, and CI config
   how to install dependencies, run tests, start the app, and log in.
   Put what you found at the end of the report as a "draft of review-env.md". Do not write it to a file
 
-Worth writing in `.claude/review-env.md`: how to install dependencies and build, how to run tests (unit, browser, backend),
-tests that always fail in this environment, how to start the app, per-PR preview environments and how to confirm their version,
-how to get a login, URLs that create data just by being opened, controls that save to the server when pressed, and data to use for each state.
+### Worktree
 
-#### Worktree
+- Install dependencies and build inside the disposable worktree. Do not share dependencies or build output with the user's worktree
+- If the setup shares a DB, ports, or caches with other work, give this one its own names and ports. If you cannot separate them, move that check to unconfirmed
 
-- Create: `git worktree add -b test/<prefix>-<slug> <temporary directory outside the user's worktree> <head>`
-- Install dependencies and build inside the worktree. Do not share dependencies or build output with the user's worktree
-- Remove: `git worktree remove --force <path>` and `git branch -D test/<prefix>-<slug>`
-- If the setup shares a DB, ports, or caches with other work, give this one its own names and ports. If you cannot separate them, move that check to unverified
+### Running tests
 
-#### Running tests
-
-- Name disposable tests with `<prefix>-probe` and keep them out of the existing test runs. After placing one, confirm the test runner picks it up
+- Name disposable tests with `arv-probe` and keep them out of the existing test runs. After placing one, confirm the test runner picks it up
 - If there is a retry-on-failure setting, run with it disabled (e.g. `--retry=0`). Retries hide the first failure
 - If a test that looks unrelated to the change fails, run it on base too; exclude the ones that also fail on base as environmental, and list their names in the report
-
-#### Screens
-
-- Drive the browser with `playwright-cli` if it is available; otherwise with a script that uses Playwright directly. Keep the script outside the worktree
-- If the app cannot be started, move the screen checks to unverified and say why

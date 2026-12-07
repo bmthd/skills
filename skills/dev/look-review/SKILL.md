@@ -9,12 +9,6 @@ argument-hint: "[PR number / branch / commit range; defaults to the current bran
 **What did not show up in a screenshot is not a finding.** Treat anything that looks suspicious on reading the diff as a hypothesis of "which screen breaks in which state",
 and report as findings only what was captured on screen. Do not raise design taste or wording preferences.
 
-## User input
-
-```text
-$ARGUMENTS
-```
-
 ## Rules
 
 - Never write anything to the user's worktree. When starting screens locally, do it in a disposable worktree
@@ -29,12 +23,14 @@ $ARGUMENTS
 
 ### 1. Fix the target and where to open it
 
-- Settle base (what to compare against; by default the merge-base with `origin/<default branch>`) and head.
+- From the argument (PR number, branch, or commit range; the current branch if omitted),
+  settle base (what to compare against; by default the merge-base with `origin/<default branch>`) and head.
   Uncommitted changes are out of scope. If they should be included, ask the user to commit them
 - For a PR, check its state (open, merged, closed). If merged, head is the PR's last commit
   and base is the parent of the merge commit
 - Decide where to open head and where to open base. If `.claude/review-env.md` describes per-PR preview environments, use them;
-  otherwise start it locally in a disposable worktree. For a version that is deployed nowhere, start it yourself and open it
+  when there are none, or the version is not deployed on one, create a disposable worktree with `git worktree add -b test/lrv-<slug>-<head or base> <temporary directory outside the user's worktree> <version>`
+  and start it locally
 - Before shooting, confirm head and base are what is deployed where you open them, via an endpoint that returns the version (`version.json` etc.) or `git rev-parse HEAD` in the worktree you started
   - A version built by merging the target into the default branch (such as an open PR's preview): the target is among the version's parents
   - Otherwise: the `git diff` between the opened version and the target version is empty, or the files that differ do not appear on the screens being shot.
@@ -123,14 +119,9 @@ When asked to post to the PR, post only one comment per PR with the same structu
 
 ### 6. Clean up
 
-- If screens were started locally, remove the disposable worktree and branch. Do not delete the target branch
+- If screens were started locally, remove them with `git worktree remove --force <path>` and `git branch -D test/lrv-<slug>-<head or base>`. Do not delete the target branch
 - Close the `playwright-cli` session `lrv-<slug>`
 - If you did create data in a shared account, delete it
-
-## Done when
-
-- The report from 5 has been given
-- The cleanup in 6 is done
 
 ## When in doubt
 
@@ -143,50 +134,15 @@ When asked to post to the PR, post only one comment per PR with the same structu
 
 ## Working environment
 
-Follow [`Working environment for reviews that verify by running`](#working-environment-for-reviews-that-verify-by-running) for how to create and remove the worktree.
+### Facts about each repository
 
-### Working environment for reviews that verify by running
-
-The rules break-review, assure-review, and look-review share when they run things in a disposable worktree.
-`<prefix>` is each skill's prefix (`brv` / `arv` / `lrv`).
-
-#### Which review to use
-
-| Diff                                                                                      | Method                     |
-| ----------------------------------------------------------------------------------------- | -------------------------- |
-| The code that runs does not change (only comments, wording, config values, dependency versions, etc.) | Read only                  |
-| Changes logic, data transformation, order of processing, caching, or state                | Read only + break-review   |
-| The PR description, spec, or ticket states what should hold after the change              | Read only + assure-review  |
-| Changes how a screen looks, its layout, or what shows while loading                       | Read only + look-review    |
-
-- If the first row applies, do not use the three rows below it. But a diff that changes how things look (CSS only, wording only, etc.) still gets look-review
-- Use every one of the three lower rows that applies. Each takes 10–30 minutes
-
-#### Getting the facts about each repository
-
-- If the repository under review has `.claude/review-env.md`, read it first; it overrides the defaults in this section
+- If the repository under review has `.claude/review-env.md`, read it first; it overrides this skill's defaults
 - If it does not, work out from the README, CLAUDE.md, AGENTS.md, Makefile, scripts in package.json and the like, and CI config
-  how to install dependencies, run tests, start the app, and log in.
-  Put what you found at the end of the report as a "draft of review-env.md". Do not write it to a file
+  how to install dependencies, start the app, log in, and confirm the version on preview environments.
+  Put what you found, together with URLs that create data just by being opened, controls that save to the server when pressed, and data to use for each state,
+  at the end of the report as a "draft of review-env.md". Do not write it to a file
 
-Worth writing in `.claude/review-env.md`: how to install dependencies and build, how to run tests (unit, browser, backend),
-tests that always fail in this environment, how to start the app, per-PR preview environments and how to confirm their version,
-how to get a login, URLs that create data just by being opened, controls that save to the server when pressed, and data to use for each state.
+### Worktree
 
-#### Worktree
-
-- Create: `git worktree add -b test/<prefix>-<slug> <temporary directory outside the user's worktree> <head>`
-- Install dependencies and build inside the worktree. Do not share dependencies or build output with the user's worktree
-- Remove: `git worktree remove --force <path>` and `git branch -D test/<prefix>-<slug>`
-- If the setup shares a DB, ports, or caches with other work, give this one its own names and ports. If you cannot separate them, move that check to unverified
-
-#### Running tests
-
-- Name disposable tests with `<prefix>-probe` and keep them out of the existing test runs. After placing one, confirm the test runner picks it up
-- If there is a retry-on-failure setting, run with it disabled (e.g. `--retry=0`). Retries hide the first failure
-- If a test that looks unrelated to the change fails, run it on base too; exclude the ones that also fail on base as environmental, and list their names in the report
-
-#### Screens
-
-- Drive the browser with `playwright-cli` if it is available; otherwise with a script that uses Playwright directly. Keep the script outside the worktree
-- If the app cannot be started, move the screen checks to unverified and say why
+- Install dependencies and build inside the disposable worktree. Do not share dependencies or build output with the user's worktree
+- If the setup shares a DB, ports, or caches with other work, give this one its own names and ports. If you cannot separate them, move those screens to unverified
