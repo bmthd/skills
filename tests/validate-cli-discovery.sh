@@ -16,7 +16,7 @@ status=0
 
 # A skipped skill still prints its path, so its name would match the per-skill
 # check below. Treat any skip as a hard failure first.
-if printf '%s\n' "$output" | grep -qiE 'skipped|parse error'; then
+if grep -qiE 'skipped|parse error' <<< "$output"; then
     echo "✗ the CLI skipped at least one skill:"
     printf '%s\n' "$output" | grep -iE 'skipped|parse error'
     status=1
@@ -26,7 +26,7 @@ fi
 # directories that actually hold a SKILL.md instead of globbing a fixed depth.
 while IFS= read -r skill_md; do
     name="$(basename "$(dirname "$skill_md")")"
-    if printf '%s\n' "$output" | grep -q "$name"; then
+    if grep -q "$name" <<< "$output"; then
         echo "✓ $name discovered"
     else
         echo "✗ $name not discovered by the CLI"
