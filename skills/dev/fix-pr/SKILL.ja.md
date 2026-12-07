@@ -1,6 +1,6 @@
 ---
 name: fix-pr
-description: GitHub のプルリクエストをマージ可能にしたいとき、レビュー指摘・失敗したチェック・マージコンフリクトを解消したいとき、ブランチを main から更新したいときに使う。/fix-pr [PR番号] [--auto] として呼び出す。
+description: GitHub のプルリクエストをマージ可能にしたいとき、レビュー指摘 (コード行へのコメント・PR への直接コメント・レビュー本文)・失敗したチェック・マージコンフリクトを解消したいとき、ブランチを main から更新したいときに使う。/fix-pr [PR番号] [--auto] として呼び出す。
 argument-hint: "[PR番号] [--auto]"
 ---
 
@@ -26,10 +26,36 @@ argument-hint: "[PR番号] [--auto]"
 現在の状態を集める:
 
 ```bash
-gh pr view <PR> --json number,title,url,state,isDraft,mergeStateStatus,reviewDecision,headRefName,baseRefName,comments,reviews,reviewThreads,statusCheckRollup
+gh pr view <PR> --json number,title,url,state,isDraft,mergeStateStatus,reviewDecision,headRefName,baseRefName,statusCheckRollup
 gh pr checks <PR>
 git status --short
 ```
+
+`gh pr view --json` には `reviewThreads` フィールドがなく、コード行へのコメントも返さない。そのため、指摘の取得にはこのコマンドを使わない。REST API で 3 つの取得元を毎回すべて別々に取得する (`{owner}/{repo}` は `gh` が現在のリポジトリから埋める):
+
+```bash
+# 1. コード行へのコメント (ファイル・行に付いたもの。「Add single comment」の単発コメントも含む)
+gh api --paginate 'repos/{owner}/{repo}/pulls/<PR>/comments?per_page=100' \
+  --jq '.[] | {id, in_reply_to_id, user: .user.login, path, line: (.line // .original_line), created_at, body}'
+# 2. PR への直接コメント (Conversation タブに書かれたもの)
+gh api --paginate 'repos/{owner}/{repo}/issues/<PR>/comments?per_page=100' \
+  --jq '.[] | {id, user: .user.login, created_at, body}'
+# 3. レビュー本文 (Approve / Comment / Request changes の本文)
+gh api --paginate 'repos/{owner}/{repo}/pulls/<PR>/reviews?per_page=100' \
+  --jq '.[] | select(.body != "") | {id, user: .user.login, state, submitted_at, body}'
+```
+
+コード行のスレッドが解決済みかどうかは、レビュースレッドから調べる:
+
+```bash
+gh api graphql -F owner='{owner}' -F repo='{repo}' -F pr=<PR> -f query='
+query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){
+  reviewThreads(first:100){nodes{isResolved isOutdated comments(first:100){nodes{databaseId}}}}}}}'
+```
+
+GraphQL が使えない場合は、環境が用意しているレビュースレッド用の REST ルートを使う。それもなければ、コード行のスレッドをすべて未解決として扱い、飛ばさない。
+
+これらのコマンドのどれかが失敗したら、コマンドを直すか失敗を報告する。1 つの取得元が失敗したり空だったりしても、それを「指摘なし」とみなさない。
 
 失敗した実行がある場合は、`gh run view --log-failed` で失敗チェックのログも確認する。
 
@@ -46,11 +72,22 @@ git status --short
 
 レビューコメントは自動的に正しいわけではない。
 
-対応が必要なレビューコメントがあり、`--auto` が渡されていない場合は、表を出力してユーザーの確認を待ってからコードを編集する:
+対応するコメントの一覧は、手順 2 で集めた 3 つの取得元すべてから作る: コード行へのコメント、PR への直接コメント、レビュー本文。PR に直接書かれたコメントも、正式なレビューコメントとまったく同じように扱う。人間だけでなく、bot や AI レビュアーのコメントも含める。
+
+コメントを一覧から外すのは、次のどれかに当てはまる場合だけ:
+
+- コード行のスレッドが解決済み。
+- 依頼も質問も含まない (承認、お礼、CI やデプロイの bot の状況報告)。
+- 自分 (エージェント) が書いたもの、または自分が既に返答したスレッドの返信で、その後に新しいコメントがない。
+- 後のコミットや返信で明らかに片付いている。その場合は、表でそのコミットや返信を示す。
+
+迷ったら含める。スレッドはまとめて扱う: 返信をすべて読み、何を求められているかは一番新しいメッセージで判断する。
+
+対応が必要なコメントがあり、`--auto` が渡されていない場合は、表を出力してユーザーの確認を待ってからコードを編集する:
 
 | コメント | 対応案 | 理由 | リスク |
 |---|---|---|---|
-| `<file:line の要約>` | 受け入れ / 却下 / 調査 | `<なぜ>` | 低 / 中 / 高 |
+| `<file:line または 直接コメント/レビュー: 投稿者、要約>` | 受け入れ / 却下 / 調査 | `<なぜ>` | 低 / 中 / 高 |
 
 `--auto` が渡された場合は、コメントを自律的に処理する:
 
@@ -95,6 +132,8 @@ gh pr checks <PR>
 gh pr view <PR> --json mergeStateStatus,reviewDecision,statusCheckRollup
 ```
 
+手順 2 の 3 つの取得元をもう一度取得する。作業中に投稿されたコメントも、最初の一覧と同じように扱う。
+
 チェックがまだ pending なら、CI 待ちであることを報告する。チェックが失敗している場合は、権限・シークレット不足・不安定な外部サービス・ユーザーの方針で止められない限り調査を続ける。
 
 修正後も `reviewDecision` が `CHANGES_REQUESTED` のままだったり必須スレッドが未解決なら、その PR をマージ可能と呼ばない。レビュアーの対応がまだ必要であることを報告する。リポジトリのワークフロー上妥当であれば、却下したレビュー提案とその技術的理由を簡潔な PR コメントとして残す。
@@ -113,5 +152,7 @@ gh pr view <PR> --json mergeStateStatus,reviewDecision,statusCheckRollup
 
 - `--auto` が渡されていないのに、レビューコメントの表を提示する前に編集を始めない。
 - レビュー提案が正しいと決めつけない。
+- `gh pr view` だけを読まない。コード行へのコメントを取りこぼす。コード行へのコメント・PR への直接コメント・レビュー本文を必ずすべて取得する。
+- レビューではなく Conversation タブに書かれたという理由でコメントを落とさない。
 - ユーザーが明示的に承認するか、リポジトリの指示が要求しない限り、強制プッシュ・リベース・PR 履歴の書き換えをしない。
 - `gh pr view` と `gh pr checks` で確認できるまでマージ可能と主張しない。確認できないなら、何が未確定かを明示する。
