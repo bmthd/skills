@@ -1,6 +1,6 @@
 ---
 name: fix-pr
-description: Use when the user wants to make a GitHub pull request mergeable, resolve PR review comments, failing checks, merge conflicts, or update a branch from main. Invoke as /fix-pr [PR_NUMBER] [--auto].
+description: Use when the user wants to make a GitHub pull request mergeable, resolve PR review comments (inline code comments, conversation comments, and review bodies), failing checks, merge conflicts, or update a branch from main. Invoke as /fix-pr [PR_NUMBER] [--auto].
 argument-hint: "[PR_NUMBER] [--auto]"
 ---
 
@@ -26,10 +26,36 @@ Set `auto=true` only when `args` contains `--auto`.
 Collect the current state:
 
 ```bash
-gh pr view <PR> --json number,title,url,state,isDraft,mergeStateStatus,reviewDecision,headRefName,baseRefName,comments,reviews,reviewThreads,statusCheckRollup
+gh pr view <PR> --json number,title,url,state,isDraft,mergeStateStatus,reviewDecision,headRefName,baseRefName,statusCheckRollup
 gh pr checks <PR>
 git status --short
 ```
+
+`gh pr view --json` has no `reviewThreads` field and never returns inline code comments, so do not rely on it for feedback. Collect comments from all three sources separately, every time, with the REST API (`{owner}/{repo}` is filled in by `gh` from the current repo):
+
+```bash
+# 1. Inline code comments (on a file/line, including single "Add single comment" ones)
+gh api --paginate 'repos/{owner}/{repo}/pulls/<PR>/comments?per_page=100' \
+  --jq '.[] | {id, in_reply_to_id, user: .user.login, path, line: (.line // .original_line), created_at, body}'
+# 2. Conversation comments (posted directly on the PR's Conversation tab)
+gh api --paginate 'repos/{owner}/{repo}/issues/<PR>/comments?per_page=100' \
+  --jq '.[] | {id, user: .user.login, created_at, body}'
+# 3. Review summaries (the body of Approve / Comment / Request changes)
+gh api --paginate 'repos/{owner}/{repo}/pulls/<PR>/reviews?per_page=100' \
+  --jq '.[] | select(.body != "") | {id, user: .user.login, state, submitted_at, body}'
+```
+
+To learn which inline threads are resolved, query review threads:
+
+```bash
+gh api graphql -F owner='{owner}' -F repo='{repo}' -F pr=<PR> -f query='
+query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){
+  reviewThreads(first:100){nodes{isResolved isOutdated comments(first:100){nodes{databaseId}}}}}}}'
+```
+
+If GraphQL is unavailable, use whatever REST route the environment offers for review threads; if none, treat every inline thread as unresolved rather than skipping it.
+
+If any of these commands fails, fix the command or report the failure. Never treat a failed or empty fetch from one source as "no comments".
 
 Also inspect failing check logs with `gh run view --log-failed` when a failing run is available.
 
@@ -46,11 +72,22 @@ Before editing, ensure the worktree is on the PR head branch:
 
 Review comments are not automatically correct.
 
-If there are actionable review comments and `--auto` was NOT provided, output a table and wait for user confirmation before editing code:
+Build the list of comments to handle from all three sources gathered in step 2: inline code comments, conversation comments, and review summaries. A comment written directly on the PR counts exactly like a formal review comment. Include comments from bots and AI reviewers as well as humans.
+
+Leave a comment out only when one of these holds:
+
+- Its inline thread is resolved.
+- It contains no request or question (approval, thanks, CI or deploy bot status).
+- It was posted by you (the agent) or is a reply in a thread that you already answered, and no newer comment follows it.
+- A later commit or reply clearly settled it; cite that commit or reply in the table.
+
+When unsure, include it. Process threads as a whole: read every reply, and use the newest message to decide what is being asked.
+
+If there are actionable comments and `--auto` was NOT provided, output a table and wait for user confirmation before editing code:
 
 | Comment | Proposed action | Reason | Risk |
 |---|---|---|---|
-| `<file:line summary>` | accept / reject / investigate | `<why>` | low / medium / high |
+| `<file:line or conversation/review: author, summary>` | accept / reject / investigate | `<why>` | low / medium / high |
 
 If `--auto` was provided, handle comments autonomously:
 
@@ -95,6 +132,8 @@ gh pr checks <PR>
 gh pr view <PR> --json mergeStateStatus,reviewDecision,statusCheckRollup
 ```
 
+Fetch the three comment sources from step 2 again. Comments posted while you were working are handled the same way as the first set.
+
 If checks are still pending, report that the PR is waiting on CI. If checks fail, continue investigating unless blocked by permissions, missing secrets, flaky external services, or user policy.
 
 If `reviewDecision` remains `CHANGES_REQUESTED` or required threads remain unresolved after fixes, do not call the PR mergeable. Report that reviewer action is still required. If appropriate for the repo workflow, leave a concise PR comment explaining rejected review suggestions with technical reasons.
@@ -113,5 +152,7 @@ When finished, report:
 
 - Do not edit before presenting the review-comment table unless `--auto` was passed.
 - Do not assume a review suggestion is correct.
+- Do not read only `gh pr view`: it misses inline code comments. Always fetch inline comments, conversation comments, and review summaries.
+- Do not drop a comment because it was posted on the Conversation tab instead of as a review.
 - Do not force-push, rebase, or rewrite PR history unless the user explicitly approves it or the repo's instructions require it.
 - Do not claim mergeable until `gh pr view` and `gh pr checks` confirm it, or clearly state what is still pending.
